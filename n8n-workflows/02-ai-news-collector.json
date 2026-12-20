@@ -1,0 +1,276 @@
+{
+  "name": "02 - AI News Collector",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -496,
+        48
+      ],
+      "id": "d8009324-2776-4b1d-9e4d-dd173f8d4b07",
+      "name": "When clicking ‘Execute workflow’"
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.base_url }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.rssFeedRead",
+      "typeVersion": 1.2,
+      "position": [
+        208,
+        128
+      ],
+      "id": "4ffa80bc-37ff-4dab-8bce-65805d2cf2d7",
+      "name": "RSS Read"
+    },
+    {
+      "parameters": {
+        "maxItems": 2
+      },
+      "type": "n8n-nodes-base.limit",
+      "typeVersion": 1,
+      "position": [
+        256,
+        -32
+      ],
+      "id": "bab6d33d-d961-45e1-a33e-d3270d6c75b7",
+      "name": "Limit"
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "tableId": "sources",
+        "returnAll": true,
+        "matchType": "allFilters",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "is_active",
+              "condition": "eq",
+              "keyValue": "true"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        -272,
+        48
+      ],
+      "id": "013e82fd-40d6-46ae-82b8-82a9597a1772",
+      "name": "Get many rows",
+      "credentials": {
+        "supabaseApi": {
+          "id": "1jlhpKqFRrqLpxeL",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst crypto = require('crypto');\n\nconst articles = $input.all();\n\n// Each loop iteration processes exactly one source.\nconst source = $('Loop Over Items').first().json;\n\nif (!source.id) {\n  throw new Error('Source ID is missing');\n}\n\nreturn articles.map(item => {\n  const article = item.json;\n\n  const title = article.title || 'Untitled article';\n  const url = article.link || article.url || '';\n\n  const content =\n    article.contentSnippet ||\n    article.content ||\n    article.description ||\n    '';\n\n  if (!url) {\n    throw new Error(`Article URL is missing: ${title}`);\n  }\n\n  const contentHash = crypto\n    .createHash('sha256')\n    .update(`${title}|${url}|${content}`)\n    .digest('hex');\n\n  return {\n    json: {\n      source_id: source.id,\n      external_id: url,\n      item_type: 'news',\n      title,\n      url,\n      content,\n      published_at: article.isoDate || article.pubDate || null,\n      content_hash: contentHash,\n      processing_status: 'pending'\n    }\n  };\n});\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        496,
+        192
+      ],
+      "id": "ca603410-81fc-45a5-8b30-94373b0e52af",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "tableId": "raw_items",
+        "dataToSend": "autoMapInputData"
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        1216,
+        -16
+      ],
+      "id": "499dffe2-d553-4b40-af04-c30b8f9c87d1",
+      "name": "Create a row",
+      "credentials": {
+        "supabaseApi": {
+          "id": "1jlhpKqFRrqLpxeL",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "tableId": "raw_items",
+        "returnAll": true,
+        "matchType": "allFilters",
+        "filters": {
+          "conditions": []
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        736,
+        0
+      ],
+      "id": "e40a9bd2-2f2a-48a6-b193-d2a2fbbbb37b",
+      "name": "Get many rows1",
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "credentials": {
+        "supabaseApi": {
+          "id": "1jlhpKqFRrqLpxeL",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst incomingArticles = $('Code in JavaScript').all();\nconst existingRecords = $('Get many rows1').all();\n\n// Create a unique key using source ID + article URL\nconst existingKeys = new Set(\n  existingRecords\n    .map(item => {\n      const record = item.json;\n\n      if (!record.source_id || !record.external_id) {\n        return null;\n      }\n\n      return `${record.source_id}|${record.external_id}`;\n    })\n    .filter(Boolean)\n);\n\n// Keep only articles not already stored\nconst newArticles = incomingArticles.filter(item => {\n  const article = item.json;\n  const key = `${article.source_id}|${article.external_id}`;\n\n  return !existingKeys.has(key);\n});\n\nreturn newArticles;\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        0
+      ],
+      "id": "1b1ac63f-4999-45b8-8d48-2eca2467ed6a",
+      "name": "Compare Existing Articles"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        -32,
+        48
+      ],
+      "id": "f2c1b9ed-1ec9-4ba4-9e90-03fd6156829b",
+      "name": "Loop Over Items"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "When clicking ‘Execute workflow’": {
+      "main": [
+        [
+          {
+            "node": "Get many rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "RSS Read": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get many rows": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Limit": {
+      "main": [
+        [
+          {
+            "node": "Get many rows1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create a row": {
+      "main": [
+        []
+      ]
+    },
+    "Get many rows1": {
+      "main": [
+        [
+          {
+            "node": "Compare Existing Articles",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compare Existing Articles": {
+      "main": [
+        [
+          {
+            "node": "Create a row",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop Over Items": {
+      "main": [
+        [
+          {
+            "node": "Limit",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "RSS Read",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "47b271f4-d182-49dc-a460-a21b4ca4bee9",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "92ee57cce0752130f75ffd7c5e57b956b6ae690740cfd5d8abe97a15304357e3"
+  },
+  "nodeGroups": [],
+  "id": "NrGk2Hxz0dWznkLm",
+  "tags": []
+}
